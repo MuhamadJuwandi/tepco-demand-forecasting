@@ -61,11 +61,36 @@ class LSTMModel(nn.Module):
         return self.fc(out[:, -1, :])
 
 
-def _build_windows(scaled: np.ndarray, seq_length: int) -> tuple[np.ndarray, np.ndarray]:
+def _build_windows(
+    scaled: np.ndarray,
+    seq_length: int,
+    timestamps: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build sliding (seq_length -> next-step) windows without crossing timestamp gaps."""
     x_list, y_list = [], []
-    for i in range(len(scaled) - seq_length):
-        x_list.append(scaled[i : i + seq_length])
-        y_list.append(scaled[i + seq_length, 0])  # Column 0 is Demand
+
+    if timestamps is None:
+        segments = [range(len(scaled))]
+    else:
+        dt = pd.to_datetime(timestamps)
+        seg_ids = (pd.Series(dt).diff() != pd.Timedelta(hours=1)).cumsum().to_numpy()
+        segments = [np.flatnonzero(seg_ids == sid) for sid in np.unique(seg_ids)]
+
+    for seg in segments:
+        if len(seg) <= seq_length:
+            continue
+        start_idx = int(seg[0])
+        end_idx = int(seg[-1]) + 1
+        seg_arr = scaled[start_idx:end_idx]
+        for i in range(len(seg_arr) - seq_length):
+            x_list.append(seg_arr[i : i + seq_length])
+            y_list.append(seg_arr[i + seq_length, 0])  # Column 0 is Demand
+
+    if not x_list:
+        return (
+            np.empty((0, seq_length, scaled.shape[1]), dtype=np.float32),
+            np.empty((0,), dtype=np.float32),
+        )
     return np.asarray(x_list, dtype=np.float32), np.asarray(y_list, dtype=np.float32)
 
 
@@ -73,11 +98,13 @@ def chronological_scale_and_window(
     data: np.ndarray,
     seq_length: int = 24,
     train_ratio: float = 0.8,
+    timestamps: np.ndarray | pd.Series | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, MinMaxScaler]:
     """Split time series chronologically FIRST, fit MinMaxScaler strictly on train, then window.
 
     Prevents test-set extreme values (future summer/winter peaks) from leaking into
-    the training normalization bounds.
+    the training normalization bounds, and when `timestamps` are supplied ensures no
+    lookback window ever crosses a multi-hour telemetry gap.
     """
     if len(data) <= seq_length + 2:
         raise ValueError("Time series is shorter than required lookback sequence length.")
@@ -87,15 +114,23 @@ def chronological_scale_and_window(
         raise ValueError("Training split must exceed seq_length.")
 
     train_raw = data[:split_raw]
-    # Prepend last seq_length training steps as causal history for the first test prediction
+    # Prepend last seq_length training steps as causal history for the first test prediction;
+    # if a timestamp gap sits at the split boundary, _build_windows drops any cross-gap window.
     test_with_context_raw = data[split_raw - seq_length :]
 
     scaler = MinMaxScaler()
     train_scaled = scaler.fit_transform(train_raw)
     test_scaled = scaler.transform(test_with_context_raw)
 
-    x_train, y_train = _build_windows(train_scaled, seq_length)
-    x_test, y_test = _build_windows(test_scaled, seq_length)
+    train_ts = None
+    test_ts = None
+    if timestamps is not None:
+        ts_arr = pd.to_datetime(timestamps).to_numpy()
+        train_ts = ts_arr[:split_raw]
+        test_ts = ts_arr[split_raw - seq_length :]
+
+    x_train, y_train = _build_windows(train_scaled, seq_length, timestamps=train_ts)
+    x_test, y_test = _build_windows(test_scaled, seq_length, timestamps=test_ts)
     return x_train, y_train, x_test, y_test, scaler
 
 
@@ -127,7 +162,10 @@ def train_lstm_torch(
 
     data = df[FEATURES].to_numpy(dtype=np.float32)
     x_train, y_train, x_test, y_test, scaler = chronological_scale_and_window(
-        data, seq_length=seq_length, train_ratio=0.8
+        data,
+        seq_length=seq_length,
+        train_ratio=0.8,
+        timestamps=df["Datetime"].to_numpy(),
     )
 
     train_loader = DataLoader(ElectricDemandDataset(x_train, y_train), batch_size=64, shuffle=True)
@@ -174,6 +212,9 @@ def train_lstm_torch(
     y_inv = scaler.inverse_transform(dummy_act)[:, 0]
 
     metrics = compute_metrics(y_inv, pred_inv)
+    metrics["train_windows"] = len(x_train)
+    metrics["test_windows"] = len(x_test)
+    metrics["seq_length"] = seq_length
     print(
         f"LSTM Test Metrics -> MAE: {metrics['mae']:.2f} (10k kW), "
         f"RMSE: {metrics['rmse']:.2f} (10k kW), MAPE: {metrics['mape']:.2f}%"

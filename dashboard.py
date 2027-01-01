@@ -1,5 +1,6 @@
 """Streamlit interactive dashboard for TEPCO Kanto Grid Hourly Demand & Peak-Shaving Analysis."""
 
+import json
 import os
 
 import matplotlib.pyplot as plt
@@ -8,6 +9,43 @@ import pandas as pd
 import streamlit as st
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_model_metrics() -> tuple[dict[str, float | str], dict[str, float | str]]:
+    """Load evaluated test metrics from models/*.json when available, else reference defaults."""
+    lstm_default: dict[str, float | str] = {
+        "mae": 150.0,
+        "rmse": 190.0,
+        "mape": 4.0,
+        "source": "reference benchmark",
+    }
+    prophet_default: dict[str, float | str] = {
+        "mae": 250.0,
+        "rmse": 320.0,
+        "mape": 6.8,
+        "source": "reference benchmark",
+    }
+
+    def _read_metric(filename: str, fallback: dict[str, float | str]) -> dict[str, float | str]:
+        path = os.path.join(BASE_DIR, "models", filename)
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                return {
+                    "mae": float(data["mae"]),
+                    "rmse": float(data["rmse"]),
+                    "mape": float(data["mape"]),
+                    "source": f"models/{filename}",
+                }
+            except (OSError, ValueError, KeyError):
+                return fallback
+        return fallback
+
+    return (
+        _read_metric("metrics.json", lstm_default),
+        _read_metric("prophet_metrics.json", prophet_default),
+    )
 
 
 @st.cache_data
@@ -53,10 +91,15 @@ def main() -> None:
 
     if page == "Overview & AC Effect":
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Hourly Observations", f"{len(df):,}")
-        c2.metric("Date Span", f"{df['Datetime'].min().date()} → {df['Datetime'].max().date()}")
+        c1.metric("Gap-Free Hourly Rows", f"{len(df):,}")
+        c2.metric("Telemetry Span", f"{df['Datetime'].min().date()} → {df['Datetime'].max().date()}")
         c3.metric("Median Grid Load", f"{df['Demand'].median() / 100:.2f} GW")
         c4.metric("Peak Grid Load", f"{df['Demand'].max() / 100:.2f} GW")
+        st.caption(
+            "Coverage note: 2020-01 to 2023-01 continuous hourly telemetry plus July 2024 "
+            "summer and January 2025 winter monthly windows (lags & LSTM windows are segmented "
+            "so no feature crosses the inter-year telemetry gaps)."
+        )
 
         if "Temperature" in df.columns:
             st.subheader("Non-Linear Cooling Load ('AC Effect' Above 28°C)")
@@ -88,23 +131,31 @@ def main() -> None:
                 st.image(full_p, caption=cap, use_container_width=True)
 
     elif page == "Model Benchmark":
-        st.header("Out-of-Sample Model Evaluation (Chronological 80/20 Split)")
+        st.header("Out-of-Sample Model Evaluation (Unified Chronological 80/20 Split)")
+        lstm_m, prophet_m = load_model_metrics()
+
+        def _fmt_load(val: float | str, prefix: str) -> str:
+            v = float(val)
+            return f"{prefix}{v:.0f} 万kW ({v / 100:.2f} GW)"
+
+        p_prefix = "~" if prophet_m["source"] == "reference benchmark" else ""
+        l_prefix = "~" if lstm_m["source"] == "reference benchmark" else ""
 
         bench_df = pd.DataFrame(
             [
                 {
                     "Model": "Facebook Prophet (+ JP Holidays & Temperature Regressor)",
-                    "MAE (万kW / GW)": "~250 万kW (2.50 GW)",
-                    "RMSE (万kW / GW)": "~320 万kW (3.20 GW)",
-                    "MAPE (%)": "~6.8%",
-                    "Notes": "Captures weekly/annual seasonality; under-predicts sharp heatwave spikes.",
+                    "MAE (万kW / GW)": _fmt_load(prophet_m["mae"], p_prefix),
+                    "RMSE (万kW / GW)": _fmt_load(prophet_m["rmse"], p_prefix),
+                    "MAPE (%)": f"{p_prefix}{float(prophet_m['mape']):.1f}%",
+                    "Source": str(prophet_m["source"]),
                 },
                 {
-                    "Model": "PyTorch 2-Layer LSTM (24h Lookback + Lag/Rolling Features)",
-                    "MAE (万kW / GW)": "~150 万kW (1.50 GW)",
-                    "RMSE (万kW / GW)": "~190 万kW (1.90 GW)",
-                    "MAPE (%)": "~3.5–4.5%",
-                    "Notes": "Leak-free train-only MinMaxScaler; tracks non-linear >28°C cooling surges.",
+                    "Model": "PyTorch 2-Layer LSTM (24h Lookback + Gap-Safe Segments)",
+                    "MAE (万kW / GW)": _fmt_load(lstm_m["mae"], l_prefix),
+                    "RMSE (万kW / GW)": _fmt_load(lstm_m["rmse"], l_prefix),
+                    "MAPE (%)": f"{l_prefix}{float(lstm_m['mape']):.1f}%",
+                    "Source": str(lstm_m["source"]),
                 },
             ]
         )

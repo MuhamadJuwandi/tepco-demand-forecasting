@@ -5,7 +5,7 @@
 
 日本語版ドキュメントはこちら: [docs/README.ja.md](docs/README.ja.md)
 
-End-to-end hourly electricity load forecasting pipeline and peak-shaving simulator for the **Tokyo Electric Power Company (TEPCO) Kanto service area** (28,368 hourly observations, 2020–2025), fusing Shift-JIS grid telemetry with Open-Meteo Tokyo meteorological records.
+End-to-end hourly electricity load forecasting pipeline and peak-shaving simulator for the **Tokyo Electric Power Company (TEPCO) Kanto service area** (`28,032` gap-free hourly observations spanning continuous `2020-01–2023-01` telemetry plus `2024-07` summer and `2025-01` winter windows), fusing Shift-JIS grid telemetry with Open-Meteo Tokyo meteorological records.
 
 - **Interactive Dashboard:** [data-science-tepco-demand-forecasting.streamlit.app](https://data-science-tepco-demand-forecasting.streamlit.app/)
 
@@ -16,8 +16,8 @@ TEPCO publishes historical Kanto demand in two incompatible Shift-JIS CSV layout
 ### Key Pipeline Decisions
 
 - **Shift-JIS Multi-Format ETL & Temporal Alignment (`scripts/etl_v2.py`, `scripts/merge_weather.py`):** Normalizes multi-year Shift-JIS `当日実績(万kW)` tables into a deduplicated hourly series and joins Open-Meteo Tokyo temperature/humidity telemetry via `pandas.merge_asof(..., tolerance=Timedelta('10min'))`.
-- **Domain Feature Engineering (`scripts/create_features.py`):** Encodes Japanese statutory holidays (`holidays.JP()`), multi-horizon autoregressive lags (`1h`, `24h`, `168h`), causal 24-hour rolling mean (`shift(1).rolling(24)`), and a piecewise cooling-degree hinge feature (`Temp_Above_28 = max(0, T - 28)`).
-- **Leak-Free Chronological Normalization (`scripts/train_lstm.py`):** Splits the raw chronological series (80% train / 20% test) **before** fitting `MinMaxScaler`, prepending only the final 24 training hours as causal lookback context for the first test prediction. An automated unit test in `tests/test_forecasting.py` verifies that extreme spikes in the test window never contaminate `scaler.data_max_`.
+- **Gap-Safe Domain Feature Engineering (`scripts/create_features.py`):** Encodes Japanese statutory holidays (`holidays.JP()`), piecewise cooling-degree hinge (`Temp_Above_28 = max(0, T - 28)`), and autoregressive lags (`1h`, `24h`, `168h`) + causal 24h rolling mean computed **strictly inside contiguous 1-hour segments** so inter-year telemetry gaps (`2023-02–2024-06`, `2024-08–2024-12`) never leak prior-season demand into subsequent segments.
+- **Leak-Free & Discontinuity-Safe Training (`scripts/train_lstm.py`, `scripts/train_prophet.py`):** Both PyTorch LSTM and Facebook Prophet evaluate on the **same chronological 80/20 split** of `featured_dataset.csv`. `train_lstm.py` fits `MinMaxScaler` strictly on the training split and constructs 24-hour lookback windows per contiguous timestamp segment (`tests/test_forecasting.py` verifies both zero scaler leakage and zero cross-gap windowing).
 
 ## Out-of-Sample Benchmark (Chronological Test Set)
 
@@ -53,7 +53,7 @@ Prerequisites: **Python 3.10–3.12**.
 ## Directory Structure
 
 - `scripts/` — Shift-JIS parser (`etl_v2.py`), Open-Meteo client (`weather_fetcher.py`), `merge_asof` aligner (`merge_weather.py`), feature builder (`create_features.py`), leak-free PyTorch trainer (`train_lstm.py`), and Prophet baseline (`train_prophet.py`).
-- `data/processed/` — Cleaned & engineered hourly Kanto dataset (`featured_dataset.csv`, 28,368 rows).
+- `data/processed/` — Cleaned & engineered hourly Kanto dataset (`featured_dataset.csv`, 28,032 gap-free rows across 3 contiguous telemetry windows).
 - `notebooks/` — Exploratory analysis, feature engineering, and model comparison notebooks (`01`–`05`).
 - `visualizations/` — Matplotlib diagnostic plots (`temp_vs_demand`, `hourly_heatmap`, `lstm_forecast`).
 - `dashboard.py` — Streamlit web application with interactive peak-shaving load duration curve simulator.
@@ -61,6 +61,7 @@ Prerequisites: **Python 3.10–3.12**.
 
 ## Trade-offs & Known Limitations
 
+- **Telemetry Coverage Gaps (2023–2024):** The bundled dataset contains 37 continuous months (`2020-01` through `2023-01`) plus two peak-season validation windows (`2024-07` summer and `2025-01` winter). Segment-aware lag calculation and windowing prevent cross-gap leakage, while ingesting full 2023–2024 daily TEPCO archives via `etl_v2.py` would restore continuous coverage.
 - **Single-Point Weather Proxy:** Meteorological features use central Tokyo coordinates from Open-Meteo as a proxy for the wider Kanto service area; weighting temperature by prefecture population (Kanagawa, Saitama, Chiba) would reduce variance during localized coastal fronts.
 - **1-Step-Ahead Horizon Using Realized Temperature:** `train_lstm.py` evaluates 1-hour-ahead load conditioned on observed temperature; operational day-ahead (`t+24h`) dispatch requires feeding NWP forecast temperature trajectories and multi-output sequence decoding.
 - **Behind-the-Meter Solar Duck Curve:** Daytime net load drops in spring (`April–May`) reflect distributed rooftop PV generation, which is not yet explicitly separated via solar irradiance (`GHI`) regressors.

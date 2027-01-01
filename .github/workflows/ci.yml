@@ -27,7 +27,7 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Lint core modules and tests
-        run: ruff check dashboard.py scripts/train_lstm.py tests/
+        run: ruff check dashboard.py scripts/create_features.py scripts/train_lstm.py scripts/train_prophet.py tests/
 
       - name: Run forecasting unit tests
         run: python -m pytest -v
