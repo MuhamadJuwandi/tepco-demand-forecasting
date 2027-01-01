@@ -8,9 +8,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.preprocessing import MinMaxScaler
+from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
 FEATURES = ["Demand", "Temperature", "RollingMean_24h", "Lag_24h"]

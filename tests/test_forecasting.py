@@ -27,8 +27,9 @@ def test_chronological_scaler_prevents_future_test_leakage() -> None:
     # Scaler max must strictly reflect training split (<= 4000), never the 999,999 test spike
     assert scaler.data_max_[0] <= 4000.0
     assert x_train.max() <= 1.0001
-    # All 50 test targets are preserved via causal lookback context
+    # All 50 test targets and windows are preserved via causal lookback context
     assert len(y_test) == 50
+    assert x_test.shape == (50, 24, 4)
     assert x_train.shape[1:] == (24, 4)
     assert len(x_train) == len(y_train)
 
