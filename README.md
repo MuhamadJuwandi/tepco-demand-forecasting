@@ -32,23 +32,27 @@ TEPCO publishes historical Kanto demand in two incompatible Shift-JIS CSV layout
 
 ## Local Quick Start
 
-Prerequisites: **Python 3.10–3.12**.
+### Option A — Launch the Interactive Dashboard (Python 3.11–3.14)
 
-1. Clone the repository and install dependencies:
-   ```bash
-   git clone https://github.com/MuhamadJuwandi/tepco-demand-forecasting.git
-   cd tepco-demand-forecasting
-   python -m venv .venv
-   source .venv/bin/activate  # Windows: .venv\Scripts\activate
-   pip install -r requirements.txt -r requirements-dev.txt
-   ```
-2. Run unit tests, retrain the PyTorch LSTM, or launch the Streamlit simulator:
-   ```bash
-   pytest -v
-   python scripts/train_lstm.py
-   streamlit run dashboard.py
-   ```
-   *(Optional: to train the Facebook Prophet baseline locally, install `pip install prophet` and run `python scripts/train_prophet.py`).*
+`requirements.txt` contains only lightweight runtime dependencies (NumPy 2.x + prebuilt PyArrow wheels, no PyTorch/CUDA download) used by Streamlit Cloud:
+
+```bash
+git clone https://github.com/MuhamadJuwandi/tepco-demand-forecasting.git
+cd tepco-demand-forecasting
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run dashboard.py
+```
+
+### Option B — Run ETL, Feature Engineering & PyTorch LSTM Training (Python 3.10–3.12)
+
+```bash
+pip install -r requirements-train.txt -r requirements-dev.txt
+pytest -v
+python scripts/train_lstm.py
+```
+*(Optional: to train the Facebook Prophet baseline locally, install `pip install prophet` and run `python scripts/train_prophet.py`).*
 
 ## Directory Structure
 

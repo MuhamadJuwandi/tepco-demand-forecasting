@@ -1,12 +1,8 @@
-pandas>=2.1.0
-numpy>=1.26.0,<2.0.0
-matplotlib>=3.8.0
-seaborn>=0.13.0
-scikit-learn>=1.3.0
+# Runtime serving dependencies (Streamlit Cloud, Python 3.11-3.14, NumPy 2.x wheels)
+# For retraining PyTorch LSTM / ETL scripts locally, see requirements-train.txt
 streamlit>=1.35.0
+pandas>=2.2.2
+numpy>=2.0.0
+pyarrow>=17.0.0
 plotly>=5.20.0
 Pillow>=10.0.0
-holidays>=0.45
-joblib>=1.3.0
-requests>=2.31.0
-torch>=2.2.0

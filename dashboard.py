@@ -3,9 +3,9 @@
 import json
 import os
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +57,84 @@ def load_data() -> pd.DataFrame:
     df = pd.read_csv(target)
     df["Datetime"] = pd.to_datetime(df["Datetime"])
     return df.sort_values("Datetime").reset_index(drop=True)
+
+
+def build_daily_demand_figure(df: pd.DataFrame) -> go.Figure:
+    """Build gap-honest daily peak & mean load trajectory (GW) using Plotly."""
+    daily = df.set_index("Datetime")["Demand"].resample("D").agg(["mean", "max"]) / 100.0
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=daily.index,
+            y=daily["max"],
+            mode="lines",
+            name="Daily Peak Load (GW)",
+            line={"color": "#DC2626", "width": 1.6},
+            connectgaps=False,
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=daily.index,
+            y=daily["mean"],
+            mode="lines",
+            name="Daily Mean Load (GW)",
+            line={"color": "#1D4ED8", "width": 1.8},
+            connectgaps=False,
+        )
+    )
+    fig.update_layout(
+        title="TEPCO Kanto Daily Peak & Mean Load Trajectory (GW, Telemetry Gaps Preserved)",
+        xaxis_title="Date",
+        yaxis_title="Grid Load (GW)",
+        template="plotly_white",
+        hovermode="x unified",
+        height=430,
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+    )
+    return fig
+
+
+def build_load_duration_figure(df: pd.DataFrame, capacity_limit: int) -> go.Figure:
+    """Build interactive Load Duration Curve with dispatch ceiling overlay."""
+    sorted_gw = np.sort(df["Demand"].to_numpy())[::-1] / 100.0
+    n_pts = len(sorted_gw)
+    step = max(1, n_pts // 600)
+    idx = np.arange(0, n_pts, step)
+    if idx[-1] != n_pts - 1:
+        idx = np.append(idx, n_pts - 1)
+
+    hours_x = idx + 1
+    load_y = sorted_gw[idx]
+    ceiling_gw = capacity_limit / 100.0
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=hours_x,
+            y=load_y,
+            mode="lines",
+            name="Load Duration Curve (GW)",
+            line={"color": "#1D4ED8", "width": 2.4},
+            hovertemplate="Rank Hour #%{x:,}<br>Grid Demand: %{y:.2f} GW<extra></extra>",
+        )
+    )
+    fig.add_hline(
+        y=ceiling_gw,
+        line_dash="dash",
+        line_color="#DC2626",
+        line_width=2,
+        annotation_text=f"Dispatch Ceiling ({ceiling_gw:.2f} GW)",
+        annotation_position="top right",
+    )
+    fig.update_layout(
+        title="Kanto Grid Load Duration Curve vs. Peak-Shaving Ceiling",
+        xaxis_title="Cumulative Hours Ranked by Load",
+        yaxis_title="Grid Demand (GW)",
+        template="plotly_white",
+        height=430,
+    )
+    return fig
 
 
 def main() -> None:
@@ -117,7 +195,7 @@ def main() -> None:
 
     elif page == "EDA Visualizations":
         st.header("Exploratory Data Analysis")
-        st.line_chart(df.set_index("Datetime")["Demand"])
+        st.plotly_chart(build_daily_demand_figure(df), use_container_width=True)
 
         viz_items = [
             ("visualizations/01_overall_demand.png", "Multi-Year Hourly Demand Trajectory"),
@@ -195,16 +273,7 @@ def main() -> None:
         c2.metric("Hours Exceeding Ceiling", f"{hours_over:,} hrs ({pct_over:.2f}%)")
         c3.metric("Cumulative Shaved Energy", f"{excess_gwh:,.1f} GWh")
 
-        sorted_demand = np.sort(df["Demand"].to_numpy())[::-1]
-        fig, ax = plt.subplots(figsize=(10, 4.5))
-        ax.plot(sorted_demand / 100.0, color="#1D4ED8", linewidth=1.8, label="Load Duration Curve (GW)")
-        ax.axhline(capacity_limit / 100.0, color="#DC2626", linestyle="--", label="Dispatch Ceiling (GW)")
-        ax.set_ylabel("Grid Demand (GW)")
-        ax.set_xlabel("Cumulative Hours Ranked by Load")
-        ax.legend()
-        fig.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
+        st.plotly_chart(build_load_duration_figure(df, capacity_limit), use_container_width=True)
 
 
 if __name__ == "__main__":
